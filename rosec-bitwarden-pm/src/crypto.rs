@@ -174,21 +174,21 @@ pub fn expand_master_key(master_key: &[u8]) -> Result<Keys, BitwardenError> {
 }
 
 /// Decrypt data using AES-256-CBC + HMAC-SHA256 verification.
+///
+/// The MAC is mandatory — encrypt-then-MAC is verified before any
+/// decryption work, so a malformed or stripped MAC is rejected up front.
 pub fn decrypt_symmetric(
     keys: &Keys,
     iv: &[u8],
     ciphertext: &[u8],
-    mac: Option<&[u8]>,
+    mac: &[u8],
 ) -> Result<Zeroizing<Vec<u8>>, BitwardenError> {
-    // Verify MAC if present
-    if let Some(mac_bytes) = mac {
-        let mut hmac = HmacSha256::new_from_slice(keys.mac_key())
-            .map_err(|e| BitwardenError::Crypto(format!("hmac init: {e}")))?;
-        hmac.update(iv);
-        hmac.update(ciphertext);
-        hmac.verify_slice(mac_bytes)
-            .map_err(|_| BitwardenError::Crypto("MAC verification failed".to_string()))?;
-    }
+    let mut hmac = HmacSha256::new_from_slice(keys.mac_key())
+        .map_err(|e| BitwardenError::Crypto(format!("hmac init: {e}")))?;
+    hmac.update(iv);
+    hmac.update(ciphertext);
+    hmac.verify_slice(mac)
+        .map_err(|_| BitwardenError::Crypto("MAC verification failed".to_string()))?;
 
     // Decrypt — buf is wrapped in Zeroizing because it contains plaintext after in-place decryption
     let mut buf = Zeroizing::new(ciphertext.to_vec());

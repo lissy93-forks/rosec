@@ -15,11 +15,12 @@ use crate::error::BitwardenError;
 /// A parsed Bitwarden cipher string.
 #[derive(Debug, Clone)]
 pub enum CipherString {
-    /// Type 2: AES-256-CBC + HMAC-SHA256
+    /// Type 2: AES-256-CBC + HMAC-SHA256.  The MAC is mandatory; the
+    /// 2-part legacy form is rejected at parse time.
     Symmetric {
         iv: Vec<u8>,
         ciphertext: Vec<u8>,
-        mac: Option<Vec<u8>>,
+        mac: Vec<u8>,
     },
     /// Type 4: RSA-2048-OAEP-SHA1
     Asymmetric { ciphertext: Vec<u8> },
@@ -29,8 +30,7 @@ impl CipherString {
     /// Parse a cipher string from its string representation.
     ///
     /// Supported formats:
-    /// - `2.{iv_b64}|{ct_b64}|{mac_b64}` — symmetric with MAC
-    /// - `2.{iv_b64}|{ct_b64}` — symmetric without MAC (legacy)
+    /// - `2.{iv_b64}|{ct_b64}|{mac_b64}` — symmetric, MAC required
     /// - `4.{ct_b64}` — asymmetric (RSA-OAEP-SHA1)
     /// - `6.{ct_b64}|{hmac_b64}` — asymmetric with HMAC suffix (stripped)
     pub fn parse(s: &str) -> Result<Self, BitwardenError> {
@@ -61,30 +61,20 @@ impl CipherString {
 
     fn parse_symmetric(data: &str) -> Result<Self, BitwardenError> {
         let parts: Vec<&str> = data.split('|').collect();
-        match parts.len() {
-            2 => {
-                let iv = crypto::b64_decode(parts[0])?;
-                let ciphertext = crypto::b64_decode(parts[1])?;
-                Ok(Self::Symmetric {
-                    iv,
-                    ciphertext,
-                    mac: None,
-                })
-            }
-            3 => {
-                let iv = crypto::b64_decode(parts[0])?;
-                let ciphertext = crypto::b64_decode(parts[1])?;
-                let mac = crypto::b64_decode(parts[2])?;
-                Ok(Self::Symmetric {
-                    iv,
-                    ciphertext,
-                    mac: Some(mac),
-                })
-            }
-            n => Err(BitwardenError::CipherParse(format!(
-                "symmetric cipher string has {n} parts, expected 2 or 3"
-            ))),
+        if parts.len() != 3 {
+            return Err(BitwardenError::CipherParse(format!(
+                "symmetric cipher string has {} parts, expected 3 (iv|ciphertext|mac)",
+                parts.len()
+            )));
         }
+        let iv = crypto::b64_decode(parts[0])?;
+        let ciphertext = crypto::b64_decode(parts[1])?;
+        let mac = crypto::b64_decode(parts[2])?;
+        Ok(Self::Symmetric {
+            iv,
+            ciphertext,
+            mac,
+        })
     }
 
     fn parse_asymmetric(data: &str) -> Result<Self, BitwardenError> {
@@ -99,7 +89,7 @@ impl CipherString {
                 iv,
                 ciphertext,
                 mac,
-            } => crypto::decrypt_symmetric(keys, iv, ciphertext, mac.as_deref()),
+            } => crypto::decrypt_symmetric(keys, iv, ciphertext, mac),
             Self::Asymmetric { .. } => Err(BitwardenError::CipherParse(
                 "cannot decrypt asymmetric cipher with symmetric keys".to_string(),
             )),
